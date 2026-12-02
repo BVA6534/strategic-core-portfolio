@@ -1,4 +1,6 @@
-streamlit>=1.36
-yfinance>=0.2.54
-pandas>=2.0
+streamlit>=1.50
+yfinance==1.8.0
+pandas>=2.2
 numpy>=1.26
+statsmodels>=0.14
+altair>=5

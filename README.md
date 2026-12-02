@@ -17,10 +17,12 @@ In the app the user can change the target weights, the rebalancing rule (monthly
 ## Files
 | File | Purpose |
 |---|---|
-| `portfolio_core.py` | Calculation engine (data, backtest, performance measures). The notebook submitted on Moodle writes an identical copy of this file, so app and notebook give the same numbers. |
-| `app.py` | Streamlit user interface |
+| `portfolio_core.py` | Calculation engine in five parts: assumptions, data, backtest, performance measures, run strategy and benchmarks. The notebook submitted on Moodle writes an identical copy of this file, so app and notebook give the same numbers. |
+| `app.py` | Streamlit user interface: change the weights, rebalancing rule, transaction cost, benchmark (60/40, 50/50 or 70/30) and sample period |
+| `style.css` | Page styling (header, performance table) |
+| `.streamlit/config.toml` | App theme: colours and fonts |
 | `requirements.txt` | Python dependencies |
-| `data/monthly_returns_snapshot.csv` | Fallback copy of the monthly return panel (same data as the notebook). Used only if Yahoo Finance blocks the Streamlit server; the app shows a notice when this happens. |
+| `data/monthly_returns_snapshot.csv` | Saved copy of the monthly return panel (same Yahoo Finance data as the notebook). The app opens with it so it loads instantly; the "Download fresh data from Yahoo Finance" button switches to a live download. |
 
 ## Run locally
 ```bash

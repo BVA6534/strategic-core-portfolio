@@ -1,0 +1,23 @@
+[theme]
+base = "light"
+primaryColor = "#2a78d6"
+backgroundColor = "#fbfaf7"
+secondaryBackgroundColor = "#f1efe9"
+textColor = "#16181d"
+borderColor = "#e2dfd6"
+baseRadius = "0.5rem"
+showWidgetBorder = true
+
+font = "IBM Plex Sans:https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+headingFont = "Newsreader:https://fonts.googleapis.com/css2?family=Newsreader:wght@500;600&display=swap"
+headingFontSizes = ["2.5rem", "1.5rem", "1.15rem"]
+headingFontWeights = [600, 600, 600]
+metricValueFontSize = "1.85rem"
+metricValueFontWeight = 500
+
+dataframeHeaderBackgroundColor = "#f1efe9"
+# Series colours: your portfolio, 60/40, S&P 500 (checked for colour-blind separation)
+chartCategoricalColors = ["#2a78d6", "#1baf7a", "#eb6834", "#6250d6", "#008300", "#eda100"]
+
+[client]
+toolbarMode = "minimal"
