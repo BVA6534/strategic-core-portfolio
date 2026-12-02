@@ -1,53 +1,45 @@
 """
-portfolio_core.py
------------------
-Shared calculation engine for the "Strategic Core 45/50/5" portfolio
+portfolio_core.py: calculation engine for the "Strategic Core 45/50/5" portfolio
 (2270 Financial Modeling, Nova SBE, group assignment).
 
-The SAME file is used by the Jupyter notebook (written to disk with %%writefile)
-and by the Streamlit app (imported from the GitHub repository), so every number
-in the prospectus, the notebook and the app comes from identical code.
+The notebook writes this exact file and the Streamlit app imports it, so the
+prospectus, the notebook and the app all use the same calculations.
 
-Conventions (as in the course, Lecture 3):
-- Monthly data, prices adjusted for splits and distributions (auto_adjust=True).
-- Simple returns are used for portfolio aggregation, because a portfolio's
-  return is the weighted sum of its assets' simple returns (log returns do not
-  add up across assets).
-- Annualised mean = 12 x monthly mean; annualised volatility = sqrt(12) x monthly st. dev.
-- Sharpe ratio = annualised mean excess return / annualised st. dev. of excess return.
-- Alpha and beta: OLS regression of the portfolio's excess return on the market's
-  (S&P 500 ETF) excess return. Alpha is annualised (x12); beta is NOT annualised.
-- Information ratio = annualised mean active return / annualised tracking error,
-  active return = portfolio return - benchmark (60/40) return.
+    1. Assumptions   fixed choices of the prospectus
+    2. Data          Yahoo Finance download -> monthly returns
+    3. Backtest      fixed target weights, drift, rebalancing, costs
+    4. Measures      return, volatility, Sharpe, alpha, beta, IR, drawdown, VaR
+    5. Run all       strategy + both benchmarks -> one summary table
 """
+import time
 
 import numpy as np
 import pandas as pd
+import statsmodels.api as sm
 
-# --------------------------------------------------------------------------
-# 1. Fixed assumptions of the prospectus
-# --------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# 1. Assumptions
+# ---------------------------------------------------------------------------
 ASSETS = {
     "SPY": "SPDR S&P 500 ETF (US large-cap equity)",
     "AGG": "iShares Core US Aggregate Bond ETF (US investment-grade bonds)",
     "GLD": "SPDR Gold Shares (physical gold)",
 }
-RF_TICKER = "^IRX"  # 13-week (3M) US Treasury bill yield, annualised, in percent
+RF_TICKER = "^IRX"  # 3-month US T-bill yield, annualised, in percent
 
 STRATEGY_WEIGHTS = {"SPY": 0.45, "AGG": 0.50, "GLD": 0.05}
 BENCHMARK_6040_WEIGHTS = {"SPY": 0.60, "AGG": 0.40, "GLD": 0.00}
 MARKET_WEIGHTS = {"SPY": 1.00, "AGG": 0.00, "GLD": 0.00}
 
-# First price observation: end of Dec 2004 (GLD listed Nov 2004).
-# First return: Jan 2005. Last return: Dec 2025. yfinance's `end` is exclusive.
+# First price: end of Dec 2004 (GLD listed Nov 2004), so the first return is
+# Jan 2005 and the last is Dec 2025. yfinance treats `end` as exclusive.
 START_DATE = "2004-12-01"
 END_DATE = "2026-01-01"
 
-DEFAULT_REBALANCE = "Q"      # quarterly, at the end of Mar, Jun, Sep, Dec
-DEFAULT_THRESHOLD = 0.05     # +/- 5 percentage points (threshold variant)
-DEFAULT_TC_BPS = 10.0        # one-way cost in basis points of traded value
-BENCHMARK_REBALANCE = "Q"    # 60/40 benchmark: quarterly, frictionless index
-PERIODS_PER_YEAR = 12
+DEFAULT_REBALANCE = "Q"    # quarterly: end of Mar, Jun, Sep, Dec
+DEFAULT_THRESHOLD = 0.05   # +/- 5 pp band, used only by the "threshold" rule
+DEFAULT_TC_BPS = 10.0      # one-way cost, basis points of traded value
+MONTHS = 12                # periods per year, for annualising
 
 REBALANCE_LABELS = {
     "M": "Monthly",
@@ -58,96 +50,55 @@ REBALANCE_LABELS = {
 }
 
 
-# --------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # 2. Data
-# --------------------------------------------------------------------------
-def _month_end(df):
-    """Resample daily data to the last available observation of each month."""
-    try:
-        return df.resample("ME").last()
-    except ValueError:  # pandas < 2.2
-        return df.resample("M").last()
-
-
-def download_close(tickers, start, end, retries=4, wait=15):
-    """
-    Daily adjusted closes from Yahoo Finance via the yfinance API.
-    Yahoo occasionally rate-limits requests; yfinance then returns empty
-    columns instead of raising, so the result is checked and the download
-    retried a few times before giving up.
-    """
-    import time
+# ---------------------------------------------------------------------------
+def download_close(tickers, start, end, tries=3, wait=15):
+    """Daily adjusted closes from Yahoo Finance. Retries if Yahoo rate-limits."""
     import yfinance as yf
 
     tickers = list(tickers)
-    problem = None
-    for attempt in range(1, retries + 1):
-        try:
-            raw = yf.download(tickers, start=start, end=end, interval="1d",
-                              auto_adjust=True, progress=False, threads=False)
-            close = raw["Close"]
-            if isinstance(close, pd.Series):
-                close = close.to_frame(tickers[0])
-            close = close.reindex(columns=tickers).copy()
-            empty = close.columns[close.isna().all()].tolist()
-            if len(close) > 0 and not empty:
-                if getattr(close.index, "tz", None) is not None:
-                    close.index = close.index.tz_localize(None)
-                return close
-            problem = f"no data for {empty or tickers}"
-        except Exception as exc:  # network error, rate limit
-            problem = repr(exc)
-        if attempt < retries:
-            print(f"Download attempt {attempt} failed ({problem}). "
-                  f"Retrying in {wait} seconds...")
+    for attempt in range(tries):
+        raw = yf.download(tickers, start=start, end=end, auto_adjust=True,
+                          progress=False, threads=False)
+        close = raw["Close"].reindex(columns=tickers)
+        if len(close) and close.notna().any().all():   # every ticker has data
+            close.index = close.index.tz_localize(None)
+            return close
+        if attempt < tries - 1:
+            print(f"Download incomplete, retrying in {wait} s...")
             time.sleep(wait)
-    raise RuntimeError(f"Yahoo Finance download failed after {retries} attempts "
-                       f"({problem}). Please wait a few minutes and run the cell again.")
+    raise RuntimeError("Yahoo Finance download failed. Wait a minute and rerun the cell.")
 
 
-def download_prices(start=START_DATE, end=END_DATE, retries=4, wait=15):
-    """
-    Download daily adjusted closes from Yahoo Finance (yfinance API) and convert
-    them to month-end observations.
-
-    Returns
-    -------
-    prices : DataFrame, month-end adjusted prices of SPY, AGG, GLD
-    irx    : Series, month-end 3M T-bill yield (annualised, percent)
-    """
-    close = download_close(list(ASSETS) + [RF_TICKER], start, end, retries, wait)
-    monthly = _month_end(close)
-    prices = monthly[list(ASSETS)]
-    irx = monthly[RF_TICKER].rename("IRX")
-    return prices, irx
+def download_prices(start=START_DATE, end=END_DATE, tries=3, wait=15):
+    """Month-end adjusted prices of the three ETFs and the month-end T-bill yield."""
+    close = download_close(list(ASSETS) + [RF_TICKER], start, end, tries, wait)
+    monthly = close.resample("ME").last()      # last trading day of each month
+    return monthly[list(ASSETS)], monthly[RF_TICKER].rename("IRX")
 
 
 def build_returns(prices, irx):
     """
-    Monthly simple returns of the assets plus the monthly risk-free rate.
-
-    The risk-free rate for month t is the T-bill yield observed at the END of
-    month t-1, divided by 12. It is therefore known when month t starts
-    (no look-ahead).
+    Monthly simple returns of the ETFs plus the monthly risk-free rate.
+    The risk-free rate for month t is the T-bill yield at the END of month t-1,
+    divided by 12, so it is known when month t starts (no look-ahead).
     """
-    asset_ret = prices.pct_change()
-    rf = (irx.shift(1) / 100.0) / PERIODS_PER_YEAR
-    data = pd.concat([asset_ret, rf.rename("RF")], axis=1).iloc[1:]
+    data = prices.pct_change().rename_axis(columns=None)
+    data["RF"] = irx.shift(1) / 100 / MONTHS
+    data = data.iloc[1:]                       # first row has no return
     if data.isna().any().any():
-        missing = data.isna().sum()
-        raise ValueError(f"Missing values after alignment:\n{missing}")
+        raise ValueError(f"Missing values:\n{data.isna().sum()}")
     return data
 
 
-def load_data(start=START_DATE, end=END_DATE, retries=4, wait=15):
-    """Convenience wrapper: download and build the monthly return panel."""
-    prices, irx = download_prices(start, end, retries, wait)
-    return build_returns(prices, irx)
+def load_data(start=START_DATE, end=END_DATE, tries=3, wait=15):
+    """Download and build the monthly return panel in one step."""
+    return build_returns(*download_prices(start, end, tries, wait))
 
 
-# Snapshot of the monthly return panel. Used ONLY by the Streamlit app as a
-# fallback when Yahoo Finance blocks the cloud server. The notebook always
-# downloads through the API.
+# The app falls back to this copy of the return panel if Yahoo blocks the
+# Streamlit server. The notebook always downloads through the API.
 SNAPSHOT_PATH = "data/monthly_returns_snapshot.csv"
 
 
@@ -164,290 +115,179 @@ def load_snapshot(path=SNAPSHOT_PATH):
     return data
 
 
-# --------------------------------------------------------------------------
-# 2b. Pre-sample evidence (used only to MOTIVATE the weights)
-# --------------------------------------------------------------------------
-# The fixed weights are justified with data that ends before the backtest
-# starts (Dec 2004), so the allocation rule is not fitted to the test period.
-PRESAMPLE_START = "1994-12-01"   # first price: Dec 1994 -> returns from Jan 1995
-PRESAMPLE_END = "2005-01-01"     # last return: Dec 2004 (= backtest base date)
-PRESAMPLE_TICKERS = {
-    "SPY": "S&P 500 ETF (equity)",
-    "VBMFX": "Vanguard Total Bond Market Index Fund (proxy for AGG, which starts in 2003)",
-    "GC=F": "COMEX gold futures (proxy for GLD; Yahoo history starts in 2000)",
-}
-
-
-def load_presample(start=PRESAMPLE_START, end=PRESAMPLE_END):
-    """Monthly returns before the backtest period (pre-sample)."""
-    close = download_close(list(PRESAMPLE_TICKERS) + [RF_TICKER], start, end)
-    monthly = _month_end(close)
-    rets = monthly[list(PRESAMPLE_TICKERS)].pct_change()
-    rets["RF"] = (monthly[RF_TICKER].shift(1) / 100.0) / PERIODS_PER_YEAR
-    return rets.iloc[1:]
-
-
-def equity_bond_frontier(equity, bonds, rf, step=0.05):
-    """Risk and return of fixed equity/bond mixes (monthly rebalanced)."""
-    rows = []
-    for w in np.round(np.arange(0, 1 + 1e-9, step), 2):
-        r = w * equity + (1 - w) * bonds
-        ex = r - rf
-        rows.append({
-            "Equity share": w,
-            "Ann. average return": PERIODS_PER_YEAR * r.mean(),
-            "Ann. volatility": np.sqrt(PERIODS_PER_YEAR) * r.std(),
-            "Sharpe ratio": (PERIODS_PER_YEAR * ex.mean())
-                            / (np.sqrt(PERIODS_PER_YEAR) * ex.std()),
-            "Max drawdown": drawdown(r).min(),
-        })
-    return pd.DataFrame(rows).set_index("Equity share")
-
-
-# --------------------------------------------------------------------------
-# 3. Backtest engine
-# --------------------------------------------------------------------------
-def _calendar_rebalance(date, freq):
-    if freq == "M":
-        return True
-    if freq == "Q":
-        return date.month in (3, 6, 9, 12)
-    if freq == "A":
-        return date.month == 12
-    return False
+# ---------------------------------------------------------------------------
+# 3. Backtest
+# ---------------------------------------------------------------------------
+def is_rebalance_month(date, rule):
+    """Calendar rules: should we trade at the end of this month?"""
+    return {"M": True,
+            "Q": date.month in (3, 6, 9, 12),
+            "A": date.month == 12}.get(rule, False)
 
 
 def backtest(asset_returns, target_weights, rebalance=DEFAULT_REBALANCE,
              threshold=DEFAULT_THRESHOLD, tc_bps=DEFAULT_TC_BPS):
     """
-    Simulate a fixed-target-weight portfolio with drifting weights between
-    rebalancing dates.
+    Fixed-weight portfolio whose weights drift between rebalancing dates.
 
-    Timing (only information available at the time is used):
-      1. The portfolio enters month t with post-trade weights w_{t-1}.
-      2. Gross return R_t = sum_i w_{i,t-1} * r_{i,t}.
-      3. Weights drift: w_drift = w_{t-1} * (1 + r_t) / (1 + R_t).
-      4. At the end of month t the rule is checked with data known at t:
-           - calendar rules: is t a rebalancing month?
-           - threshold rule: is any |w_drift - w_target| > threshold?
-      5. If trading: turnover = sum_i |w_target - w_drift| (traded value as a
-         share of the portfolio), cost = turnover * tc_bps / 10,000, and the
-         net return is (1 + R_t)(1 - cost) - 1. New weights = target.
+    Each month t:
+      1. Gross return  R = sum of (weight at start of month x asset return).
+      2. Weights drift with the asset returns:  w = w x (1 + r) / (1 + R).
+      3. At month-end, decide whether to trade, using only data known then:
+           calendar rule  -> is this a rebalancing month?
+           threshold rule -> is any weight more than `threshold` off target?
+      4. If trading: turnover = sum |target - drifted weight|,
+         cost = turnover x bps / 10,000, net return = (1 + R)(1 - cost) - 1,
+         and weights go back to target.
 
-    The initial purchase is not charged (identical one-off cost for every
-    portfolio). ETF expense ratios are already reflected in adjusted prices.
+    The initial purchase is not charged. ETF fees are already in the prices.
 
-    Returns
-    -------
-    result  : DataFrame with gross, net, turnover, cost, rebalanced
-    weights : DataFrame of pre-trade (drifted) month-end weights
+    Returns (result, weights): monthly gross/net/turnover/cost/rebalanced,
+    and the drifted month-end weights before any trade.
     """
-    cols = list(asset_returns.columns)
-    w_target = pd.Series(target_weights, dtype=float).reindex(cols).fillna(0.0)
-    if abs(w_target.sum() - 1.0) > 1e-8:
-        raise ValueError("Target weights must sum to 1.")
-    if (w_target < 0).any():
-        raise ValueError("Long-only portfolio: weights must be non-negative.")
+    target = pd.Series(target_weights, dtype=float).reindex(asset_returns.columns).fillna(0.0)
+    if abs(target.sum() - 1) > 1e-8 or (target < 0).any():
+        raise ValueError("Weights must be non-negative and sum to 1.")
 
-    w = w_target.copy()
-    records, w_hist = [], []
+    w = target.copy()
+    rows, drifted = [], []
     for date, r in asset_returns.iterrows():
-        gross = float((w * r).sum())
-        w_drift = w * (1.0 + r) / (1.0 + gross)
+        gross = (w * r).sum()
+        w = w * (1 + r) / (1 + gross)
+        drifted.append(w.rename(date))
 
         if rebalance == "threshold":
-            trade = bool((w_drift - w_target).abs().max() > threshold)
-        elif rebalance == "none":
-            trade = False
+            trade = (w - target).abs().max() > threshold
         else:
-            trade = _calendar_rebalance(date, rebalance)
+            trade = is_rebalance_month(date, rebalance)
 
-        turnover = float((w_target - w_drift).abs().sum()) if trade else 0.0
-        cost = turnover * tc_bps / 10_000.0
-        net = (1.0 + gross) * (1.0 - cost) - 1.0
+        turnover = (target - w).abs().sum() if trade else 0.0
+        cost = turnover * tc_bps / 10_000
+        rows.append({"date": date, "gross": gross, "net": (1 + gross) * (1 - cost) - 1,
+                     "turnover": turnover, "cost": cost, "rebalanced": bool(trade)})
+        if trade:
+            w = target.copy()
 
-        records.append({"date": date, "gross": gross, "net": net,
-                        "turnover": turnover, "cost": cost,
-                        "rebalanced": trade})
-        w_hist.append(w_drift.rename(date))
-        w = w_target.copy() if trade else w_drift
-
-    result = pd.DataFrame(records).set_index("date")
-    weights = pd.DataFrame(w_hist)
-    return result, weights
+    return pd.DataFrame(rows).set_index("date"), pd.DataFrame(drifted)
 
 
-# --------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 # 4. Performance measures
-# --------------------------------------------------------------------------
-def ols(y, x):
-    """OLS of y on a constant and x. Returns alpha, beta, t(alpha), residuals."""
-    y = np.asarray(y, dtype=float)
-    x = np.asarray(x, dtype=float)
-    X = np.column_stack([np.ones_like(x), x])
-    coef, *_ = np.linalg.lstsq(X, y, rcond=None)
-    resid = y - X @ coef
-    n, k = X.shape
-    s2 = resid @ resid / (n - k)
-    se = np.sqrt(np.diag(s2 * np.linalg.inv(X.T @ X)))
-    if s2 < 1e-14:  # perfect fit (e.g. market on itself): alpha = 0, t undefined
-        return 0.0, coef[1], np.nan, resid
-    return coef[0], coef[1], coef[0] / se[0], resid
-
-
+# ---------------------------------------------------------------------------
 def cumulative(ret):
-    """Growth of 1, starting at 1 on the month-end before the first return."""
-    wealth = (1.0 + ret).cumprod()
-    base_date = ret.index[0] - pd.offsets.MonthEnd(1)
-    return pd.concat([pd.Series([1.0], index=[base_date]), wealth])
+    """Growth of $1, starting at 1 on the month-end before the first return."""
+    start = pd.Series([1.0], index=[ret.index[0] - pd.offsets.MonthEnd(1)])
+    return pd.concat([start, (1 + ret).cumprod()])
 
 
 def drawdown(ret):
-    """Percentage drawdown from the high-water mark (negative numbers)."""
+    """Fall from the previous peak of cumulative value (negative numbers)."""
     wealth = cumulative(ret)
-    return wealth / wealth.cummax() - 1.0
+    return wealth / wealth.cummax() - 1
+
+
+def value_at_risk(ret, level=0.95):
+    """
+    Historical one-month Value at Risk and expected shortfall, as positive losses.
+      VaR: the loss exceeded only in the worst (1 - level) of months, read
+           directly from the actual monthly returns (no normal distribution assumed).
+      Expected shortfall: the average loss in those worst months.
+    """
+    cutoff = ret.quantile(1 - level)
+    return {f"VaR {level:.0%}, 1 month": -cutoff,
+            f"Expected shortfall {level:.0%}, 1 month": -ret[ret <= cutoff].mean()}
 
 
 def performance_summary(ret, rf, market, benchmark, bench_label="60/40"):
     """
     Performance measures of one monthly return series.
-
-    ret       : portfolio returns (net of costs)
-    rf        : monthly risk-free rate
-    market    : market returns (S&P 500 ETF) for alpha/beta
-    benchmark : benchmark returns (default 60/40) for tracking error / IR
+      ret: portfolio returns (net of costs)   rf: monthly risk-free rate
+      market: S&P 500 ETF, for alpha and beta
+      benchmark: 60/40 portfolio, for tracking error and information ratio
     """
-    k = PERIODS_PER_YEAR
-    ex = ret - rf
-    mex = market - rf
-    alpha_m, beta, t_alpha, _ = ols(ex, mex)
+    excess = ret - rf
+    # Alpha and beta: OLS of excess returns on market excess returns.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        fit = sm.OLS(excess.values, sm.add_constant((market - rf).values)).fit()
+    alpha, beta = fit.params
+    if fit.scale < 1e-14:          # market regressed on itself: perfect fit
+        alpha, t_alpha = 0.0, np.nan
+    else:
+        t_alpha = fit.tvalues[0]
+
     active = ret - benchmark
-    te = np.sqrt(k) * active.std()
-    ir = (k * active.mean()) / te if te > 1e-12 else np.nan
-    n_years = len(ret) / k
+    te = np.sqrt(MONTHS) * active.std()
+    years = len(ret) / MONTHS
     return {
-        "Ann. average return": k * ret.mean(),
-        "Ann. volatility": np.sqrt(k) * ret.std(),
-        "Sharpe ratio": (k * ex.mean()) / (np.sqrt(k) * ex.std()),
-        "Beta (vs S&P 500)": beta,
-        "Alpha p.a. (vs S&P 500)": k * alpha_m,
+        "Ann. average return": MONTHS * ret.mean(),
+        "Ann. volatility": np.sqrt(MONTHS) * ret.std(),
+        "Sharpe ratio": MONTHS * excess.mean() / (np.sqrt(MONTHS) * excess.std()),
+        "Beta (vs S&P 500)": beta,                       # not annualised
+        "Alpha p.a. (vs S&P 500)": MONTHS * alpha,
         "Alpha t-stat": t_alpha,
         f"Tracking error p.a. (vs {bench_label})": te,
-        f"Information ratio (vs {bench_label})": ir,
-        "CAGR": (1.0 + ret).prod() ** (1.0 / n_years) - 1.0,
+        f"Information ratio (vs {bench_label})": MONTHS * active.mean() / te if te > 1e-12 else np.nan,
+        "CAGR": (1 + ret).prod() ** (1 / years) - 1,
         "Max drawdown": drawdown(ret).min(),
     }
 
 
-PCT_PREFIXES = ("Ann. average return", "Ann. volatility", "Alpha p.a.",
-                "Tracking error", "CAGR", "Max drawdown", "Avg. annual turnover",
-                "Avg. annual cost drag", "Cumulative return")
+def trading_summary(result):
+    """Average yearly turnover and cost, and the number of rebalancing trades."""
+    years = len(result) / MONTHS
+    return {"Avg. annual turnover": result["turnover"].sum() / years,
+            "Avg. annual cost drag": result["cost"].sum() / years,
+            "Rebalancing trades": int(result["rebalanced"].sum())}
+
+
+# ---------------------------------------------------------------------------
+# 5. Run strategy and benchmarks
+# ---------------------------------------------------------------------------
+def run_all(data, weights=STRATEGY_WEIGHTS, rebalance=DEFAULT_REBALANCE,
+            threshold=DEFAULT_THRESHOLD, tc_bps=DEFAULT_TC_BPS):
+    """
+    Backtest the strategy and both benchmarks on the same months:
+      60/40 SPY/AGG, rebalanced quarterly without costs (an index)
+      S&P 500 ETF, buy and hold
+    Returns a dict with the monthly returns, risk-free rate, summary table,
+    strategy trade detail and strategy weights.
+    """
+    assets, rf = data[list(ASSETS)], data["RF"]
+    runs = {
+        "Strategy": backtest(assets, weights, rebalance, threshold, tc_bps),
+        "60/40 benchmark": backtest(assets, BENCHMARK_6040_WEIGHTS, "Q", tc_bps=0),
+        "S&P 500": backtest(assets, MARKET_WEIGHTS, "none", tc_bps=0),
+    }
+    returns = pd.DataFrame({name: result["net"] for name, (result, _) in runs.items()})
+
+    summary = pd.DataFrame({
+        name: {**performance_summary(returns[name], rf, returns["S&P 500"], returns["60/40 benchmark"]),
+               **trading_summary(result)}
+        for name, (result, _) in runs.items()})
+    # The 60/40 benchmark has no tracking error against itself.
+    summary.loc[["Tracking error p.a. (vs 60/40)", "Information ratio (vs 60/40)"],
+                "60/40 benchmark"] = np.nan
+
+    return {"returns": returns, "rf": rf, "summary": summary,
+            "strategy_detail": runs["Strategy"][0], "strategy_weights": runs["Strategy"][1]}
+
+
+# ---------------------------------------------------------------------------
+# Formatting
+# ---------------------------------------------------------------------------
+PCT_ROWS = ("Ann. average return", "Ann. volatility", "Alpha p.a.", "Tracking error",
+            "CAGR", "Max drawdown", "VaR", "Expected shortfall",
+            "Avg. annual turnover", "Avg. annual cost drag")
 
 
 def is_pct(row):
-    """True if a summary row is a percentage (for formatting)."""
-    return str(row).startswith(PCT_PREFIXES)
+    """True if a summary row is shown as a percentage."""
+    return str(row).startswith(PCT_ROWS)
 
 
-def run_all(data, weights=None, rebalance=DEFAULT_REBALANCE,
-            threshold=DEFAULT_THRESHOLD, tc_bps=DEFAULT_TC_BPS):
-    """
-    Run the strategy and both benchmarks on the same sample and return
-    the return series and one summary table.
-
-    Benchmarks:
-      - 60/40 SPY/AGG, rebalanced quarterly, frictionless (an index)
-      - S&P 500 ETF, buy and hold
-    """
-    weights = STRATEGY_WEIGHTS if weights is None else weights
-    asset_ret = data[list(ASSETS)]
-    rf = data["RF"]
-
-    strat, strat_w = backtest(asset_ret, weights, rebalance, threshold, tc_bps)
-    b6040, _ = backtest(asset_ret, BENCHMARK_6040_WEIGHTS,
-                        BENCHMARK_REBALANCE, tc_bps=0.0)
-    mkt, _ = backtest(asset_ret, MARKET_WEIGHTS, "none", tc_bps=0.0)
-
-    returns = pd.DataFrame({
-        "Strategy": strat["net"],
-        "60/40 benchmark": b6040["net"],
-        "S&P 500": mkt["net"],
-    })
-
-    table = {}
-    for name, series, bt in [("Strategy", returns["Strategy"], strat),
-                             ("60/40 benchmark", returns["60/40 benchmark"], b6040),
-                             ("S&P 500", returns["S&P 500"], mkt)]:
-        stats = performance_summary(series, rf, returns["S&P 500"],
-                                    returns["60/40 benchmark"])
-        n_years = len(series) / PERIODS_PER_YEAR
-        stats["Avg. annual turnover"] = bt["turnover"].sum() / n_years
-        stats["Avg. annual cost drag"] = bt["cost"].sum() / n_years
-        stats["Rebalancing trades"] = int(bt["rebalanced"].sum())
-        table[name] = stats
-
-    summary = pd.DataFrame(table)
-    summary.loc["Information ratio (vs 60/40)", "60/40 benchmark"] = np.nan
-    summary.loc["Tracking error p.a. (vs 60/40)", "60/40 benchmark"] = np.nan
-    return {"returns": returns, "rf": rf, "summary": summary,
-            "strategy_detail": strat, "strategy_weights": strat_w}
-
-
-def format_summary(summary):
-    """Human-readable version of the summary table (strings)."""
-    out = summary.copy().astype(object)
-    for row in summary.index:
-        for col in summary.columns:
-            v = summary.loc[row, col]
-            if pd.isna(v):
-                out.loc[row, col] = "n/a"
-            elif is_pct(row):
-                out.loc[row, col] = f"{100 * v:.2f}%"
-            elif row == "Rebalancing trades":
-                out.loc[row, col] = f"{int(v)}"
-            else:
-                out.loc[row, col] = f"{v:.2f}"
-    return out
-
-
-# --------------------------------------------------------------------------
-# 5. Additional analyses for the prospectus
-# --------------------------------------------------------------------------
-NO_GOLD_WEIGHTS = {"SPY": 0.45, "AGG": 0.55, "GLD": 0.00}
-
-
-def gold_sleeve_comparison(data, rebalance=DEFAULT_REBALANCE,
-                           threshold=DEFAULT_THRESHOLD, tc_bps=DEFAULT_TC_BPS):
-    """
-    Isolate the contribution of the 5% gold sleeve: the strategy against the
-    same portfolio without gold (45% SPY / 55% AGG), identical rebalancing
-    and costs. Information ratio and tracking error are measured against
-    the no-gold portfolio.
-    """
-    asset_ret = data[list(ASSETS)]
-    rf = data["RF"]
-    strat, _ = backtest(asset_ret, STRATEGY_WEIGHTS, rebalance, threshold, tc_bps)
-    nogold, _ = backtest(asset_ret, NO_GOLD_WEIGHTS, rebalance, threshold, tc_bps)
-    mkt, _ = backtest(asset_ret, MARKET_WEIGHTS, "none", tc_bps=0.0)
-    returns = pd.DataFrame({"Strategy 45/50/5": strat["net"],
-                            "45/55 without gold": nogold["net"]})
-    table = pd.DataFrame({
-        c: performance_summary(returns[c], rf, mkt["net"],
-                               returns["45/55 without gold"],
-                               bench_label="45/55 without gold")
-        for c in returns.columns})
-    table.loc[[r for r in table.index if "45/55" in r], "45/55 without gold"] = np.nan
-    return returns, table
-
-
-def subperiod_table(data, periods, rows=None, **kwargs):
-    """Key measures of strategy and benchmarks in several sub-periods."""
-    rows = rows or ["Ann. average return", "Ann. volatility", "Sharpe ratio",
-                    "Beta (vs S&P 500)", "Alpha p.a. (vs S&P 500)",
-                    "Information ratio (vs 60/40)", "Max drawdown"]
-    out = {}
-    for label, (a, b) in periods.items():
-        summ = run_all(data.loc[a:b], **kwargs)["summary"].loc[rows]
-        for col in summ.columns:
-            out[(label, col)] = summ[col]
-    return pd.DataFrame(out)
+def format_summary(table):
+    """Readable copy of a summary table: percentages, ratios and counts as text."""
+    def fmt(row):
+        pattern = "{:.0f}" if row.name == "Rebalancing trades" else "{:.2%}" if is_pct(row.name) else "{:.2f}"
+        return row.map(lambda v: "n/a" if pd.isna(v) else pattern.format(v))
+    return table.apply(fmt, axis=1)

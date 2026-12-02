@@ -1,0 +1,147 @@
+/* Factsheet look for the Streamlit app. Colours match .streamlit/config.toml. */
+:root {
+  --ink: #16181d;
+  --muted: #5d5b55;
+  --paper: #fbfaf7;
+  --panel: #ffffff;
+  --rule: #e2dfd6;
+  --navy: #12233f;
+  --navy-text: #f5f3ec;
+  --navy-muted: #b8c2d4;
+  --up: #86dbb0;
+  --down: #f5ab93;
+}
+
+[data-testid="stMainBlockContainer"] {
+  max-width: 1180px;
+  padding-top: 2.5rem;
+}
+
+::selection { background: #cfe0f6; color: var(--ink); }
+
+/* Header band */
+.sheet {
+  background: var(--navy);
+  color: var(--navy-text);
+  border-radius: 14px;
+  padding: 2.25rem 2.25rem 1.5rem;
+  margin-bottom: 0.5rem;
+}
+.sheet h1 {
+  font-family: "Newsreader", Georgia, serif;
+  font-weight: 600;
+  font-size: clamp(2rem, 4.5vw, 3rem);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: var(--navy-text);
+  margin: 0 0 0.75rem;
+  padding: 0;
+}
+.sheet .lede {
+  color: var(--navy-muted);
+  max-width: 64ch;
+  margin: 0;
+  line-height: 1.55;
+}
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  margin: 2rem 0 0 !important;
+  padding: 0 !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+}
+.fact {
+  padding: 1rem 1.25rem 0.25rem 0;
+  margin: 0 !important;
+}
+.fact dt, .fact dd { margin-left: 0 !important; padding-left: 0 !important; }
+.fact dt {
+  color: var(--navy-muted);
+  font-size: 0.85rem;
+  margin-bottom: 0.25rem;
+}
+.fact dd {
+  margin: 0;
+  font-size: 1.9rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.fact .cmp {
+  display: block;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.2rem;
+  color: var(--navy-muted);
+}
+.sheet .status {
+  margin: 1.25rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--navy-muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.sheet .status.ok { color: var(--up); }
+
+/* Panels: bordered containers become white panels */
+[data-testid="stVerticalBlockBorderWrapper"] {
+  background: var(--panel);
+  border-radius: 12px;
+}
+
+/* Headings get more room above than below */
+[data-testid="stHeading"] h3 { padding-top: 1.25rem; }
+[data-testid="stVerticalBlockBorderWrapper"] [data-testid="stHeading"] h3 { padding-top: 0.25rem; }
+
+/* Performance table */
+.table-wrap {
+  overflow-x: auto;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+}
+.measures {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+.measures th, .measures td {
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+.measures tbody tr:last-child th, .measures tbody tr:last-child td { border-bottom: none; }
+.measures thead th {
+  font-weight: 500;
+  color: var(--muted);
+  background: #f1efe9;
+  white-space: nowrap;
+}
+.measures tbody th { font-weight: 500; white-space: nowrap; }
+.measures td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.measures td.note { color: var(--muted); min-width: 260px; }
+.measures tbody tr:hover { background: #f7f5f0; }
+.measures .sub { display: none; }
+
+@media (max-width: 640px) {
+  [data-testid="stMainBlockContainer"] { padding-top: 1rem; }
+  .sheet { padding: 1.5rem 1.25rem 1.25rem; }
+  .fact dd { font-size: 1.5rem; }
+  /* On phones the explanation sits under the measure name instead of in its own column */
+  .measures td.note, .measures thead th:last-child { display: none; }
+  .measures tbody th { white-space: normal; min-width: 11rem; }
+  .measures .sub {
+    display: block;
+    margin-top: 0.25rem;
+    font-weight: 400;
+    font-size: 0.82rem;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+}
