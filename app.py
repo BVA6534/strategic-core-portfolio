@@ -6,6 +6,7 @@ All calculations come from portfolio_core.py, the same engine the notebook
 writes and uses. With the default settings the app reproduces Table 2 of the
 prospectus.  Run locally:  streamlit run app.py
 """
+import importlib
 from pathlib import Path
 
 import altair as alt
@@ -14,6 +15,10 @@ import pandas as pd
 import streamlit as st
 
 import portfolio_core as pc
+
+# A running Streamlit server keeps imported modules in memory, so after an update on
+# GitHub it could pair the new app.py with the old engine. Reloading prevents that.
+importlib.reload(pc)
 
 # Prospectus defaults, read from the engine so the app always matches the notebook
 EQ, BD, GD = (round(100 * pc.STRATEGY_WEIGHTS[k]) for k in ("SPY", "AGG", "GLD"))
