@@ -1,5 +1,5 @@
 """
-portfolio_core.py: calculation engine for the "Strategic Core 45/50/5" portfolio
+portfolio_core.py: calculation engine for the "Strategic Core 40/50/10" portfolio
 (2270 Financial Modeling, Nova SBE, group assignment).
 
 The notebook writes this exact file and the Streamlit app imports it, so the
@@ -27,8 +27,11 @@ ASSETS = {
 }
 RF_TICKER = "^IRX"  # 3-month US T-bill yield, annualised, in percent
 
-STRATEGY_WEIGHTS = {"SPY": 0.45, "AGG": 0.50, "GLD": 0.05}
-BENCHMARK_6040_WEIGHTS = {"SPY": 0.60, "AGG": 0.40, "GLD": 0.00}
+STRATEGY_WEIGHTS = {"SPY": 0.40, "AGG": 0.50, "GLD": 0.10}
+# Banco Invest's 40/60 equity/bond benchmark, with AGG as the bond leg
+BENCHMARK_WEIGHTS = {"SPY": 0.40, "AGG": 0.60, "GLD": 0.00}
+BENCHMARK_NAME = "40/60 benchmark"     # column label in all tables
+BENCHMARK_SHORT = "40/60"              # label in "vs ..." rows
 MARKET_WEIGHTS = {"SPY": 1.00, "AGG": 0.00, "GLD": 0.00}
 
 # First price: end of Dec 2004 (GLD listed Nov 2004), so the first return is
@@ -198,12 +201,12 @@ def value_at_risk(ret, level=0.95):
             f"Expected shortfall {level:.0%}, 1 month": -ret[ret <= cutoff].mean()}
 
 
-def performance_summary(ret, rf, market, benchmark, bench_label="60/40"):
+def performance_summary(ret, rf, market, benchmark, bench_label=BENCHMARK_SHORT):
     """
     Performance measures of one monthly return series.
       ret: portfolio returns (net of costs)   rf: monthly risk-free rate
       market: S&P 500 ETF, for alpha and beta
-      benchmark: 60/40 portfolio, for tracking error and information ratio
+      benchmark: 40/60 SPY/AGG portfolio, for tracking error and information ratio
     """
     excess = ret - rf
     # Alpha and beta: OLS of excess returns on market excess returns.
@@ -247,7 +250,7 @@ def run_all(data, weights=STRATEGY_WEIGHTS, rebalance=DEFAULT_REBALANCE,
             threshold=DEFAULT_THRESHOLD, tc_bps=DEFAULT_TC_BPS):
     """
     Backtest the strategy and both benchmarks on the same months:
-      60/40 SPY/AGG, rebalanced quarterly without costs (an index)
+      40/60 SPY/AGG, rebalanced quarterly without costs (an index)
       S&P 500 ETF, buy and hold
     Returns a dict with the monthly returns, risk-free rate, summary table,
     strategy trade detail and strategy weights.
@@ -255,18 +258,18 @@ def run_all(data, weights=STRATEGY_WEIGHTS, rebalance=DEFAULT_REBALANCE,
     assets, rf = data[list(ASSETS)], data["RF"]
     runs = {
         "Strategy": backtest(assets, weights, rebalance, threshold, tc_bps),
-        "60/40 benchmark": backtest(assets, BENCHMARK_6040_WEIGHTS, "Q", tc_bps=0),
+        BENCHMARK_NAME: backtest(assets, BENCHMARK_WEIGHTS, "Q", tc_bps=0),
         "S&P 500": backtest(assets, MARKET_WEIGHTS, "none", tc_bps=0),
     }
     returns = pd.DataFrame({name: result["net"] for name, (result, _) in runs.items()})
 
     summary = pd.DataFrame({
-        name: {**performance_summary(returns[name], rf, returns["S&P 500"], returns["60/40 benchmark"]),
+        name: {**performance_summary(returns[name], rf, returns["S&P 500"], returns[BENCHMARK_NAME]),
                **trading_summary(result)}
         for name, (result, _) in runs.items()})
-    # The 60/40 benchmark has no tracking error against itself.
-    summary.loc[["Tracking error p.a. (vs 60/40)", "Information ratio (vs 60/40)"],
-                "60/40 benchmark"] = np.nan
+    # The benchmark has no tracking error against itself.
+    summary.loc[[f"Tracking error p.a. (vs {BENCHMARK_SHORT})", f"Information ratio (vs {BENCHMARK_SHORT})"],
+                BENCHMARK_NAME] = np.nan
 
     return {"returns": returns, "rf": rf, "summary": summary,
             "strategy_detail": runs["Strategy"][0], "strategy_weights": runs["Strategy"][1]}
