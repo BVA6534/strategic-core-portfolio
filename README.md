@@ -1,24 +1,24 @@
-# Strategic Core 45/50/5
+# Strategic Core 40/50/10
 
 Interactive backtest for our 2270 Financial Modeling (Nova SBE) group assignment.
 
 **Live app:** https://strategic-core-portfolio.streamlit.app
 **Repository:** https://github.com/BVA6534/strategic-core-portfolio
-**Group:** `[Moodle group name]`, `[members]`
+**Group:** CW (Louise Verbeelen, Miguel Crombois, Quinten Michael Goodman, João Bernardo Serra, Benedikt Von Alten)
 
 ## Strategy
-- 45% US equity (SPY), 50% US aggregate bonds (AGG), 5% gold (GLD)
+- 40% US equity (SPY), 50% US aggregate bonds (AGG), 10% gold (GLD)
 - Quarterly rebalancing to target weights, 10 bps one-way transaction cost
-- Benchmarks: 60/40 SPY/AGG (quarterly, frictionless) and S&P 500 ETF (buy and hold)
+- Benchmarks: 40/60 SPY/AGG, Banco Invest's equity/bond split (quarterly, frictionless), and S&P 500 ETF (buy and hold). AGG stands in for the mandate's 3-7 year Treasuries (IEI), which only start in 2007.
 - Data: Yahoo Finance via `yfinance`, monthly, Jan 2005 to Dec 2025; risk-free rate: 3M T-bill (`^IRX`)
 
-In the app the user can change the target weights, the rebalancing rule (monthly, quarterly, annual, threshold band, never), the band width, transaction costs and the sample period, and compare the result with the prospectus default and both benchmarks.
+In the app the user can change the target weights, the rebalancing rule (monthly, quarterly, annual, threshold band, never), the band width, transaction costs, the benchmark and the sample period, and compare the result with the prospectus default and both benchmarks.
 
 ## Files
 | File | Purpose |
 |---|---|
 | `portfolio_core.py` | Calculation engine in five parts: assumptions, data, backtest, performance measures, run strategy and benchmarks. The notebook submitted on Moodle writes an identical copy of this file, so app and notebook give the same numbers. |
-| `app.py` | Streamlit user interface: change the weights, rebalancing rule, transaction cost, benchmark (60/40, 50/50 or 70/30) and sample period |
+| `app.py` | Streamlit user interface: change the weights, rebalancing rule, transaction cost, benchmark (40/60, 50/50 or 60/40) and sample period |
 | `style.css` | Page styling (header, performance table) |
 | `.streamlit/config.toml` | App theme: colours and fonts |
 | `requirements.txt` | Python dependencies |

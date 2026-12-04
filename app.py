@@ -1,5 +1,5 @@
 """
-Streamlit app: Strategic Core 45/50/5
+Streamlit app: Strategic Core 40/50/10
 2270 Financial Modeling, Nova SBE, group assignment (optional application).
 
 All calculations come from portfolio_core.py, the same engine the notebook
@@ -15,8 +15,13 @@ import streamlit as st
 
 import portfolio_core as pc
 
-st.set_page_config(page_title="Strategic Core 45/50/5", page_icon=":material/pie_chart:",
-                   layout="wide")
+# Prospectus defaults, read from the engine so the app always matches the notebook
+EQ, BD, GD = (round(100 * pc.STRATEGY_WEIGHTS[k]) for k in ("SPY", "AGG", "GLD"))
+NAME = f"Strategic Core {EQ}/{BD}/{GD}"
+BENCH_EQ = round(100 * pc.BENCHMARK_WEIGHTS["SPY"])          # equity share of the benchmark
+BENCH_CHOICES = [BENCH_EQ] + [e for e in (50, 60) if e != BENCH_EQ]
+
+st.set_page_config(page_title=NAME, page_icon=":material/pie_chart:", layout="wide")
 
 HERE = Path(__file__).parent
 # One colour per series, used in every chart (checked for colour-blind separation).
@@ -52,8 +57,8 @@ def load():
 def compare(data, weights, rule, threshold, tc_bps, bench_equity, show_default):
     """
     Your portfolio, the benchmark and the S&P 500 on the same months, built from the
-    engine's own backtest() and performance_summary(). With a 60/40 benchmark this is
-    exactly pc.run_all(), plus the Value at Risk rows.
+    engine's own backtest() and performance_summary(). With the prospectus benchmark
+    this is exactly pc.run_all(), plus the Value at Risk rows.
     """
     assets, rf = data[list(pc.ASSETS)], data["RF"]
     bench_label = f"{bench_equity}/{100 - bench_equity}"
@@ -194,8 +199,8 @@ def header_html(s, b, bench, status, matches):
     return f"""
 <header class="sheet">
   <div class="sheet-top">
-    <h1>Strategic Core 45/50/5</h1>
-    <p class="lede">A model portfolio of 45% US equity (SPY), 50% US bonds (AGG) and 5% gold (GLD),
+    <h1>{NAME}</h1>
+    <p class="lede">A model portfolio of {EQ}% US equity (SPY), {BD}% US bonds (AGG) and {GD}% gold (GLD),
     rebalanced every quarter. Backtested Jan 2005 to Dec 2025 with the same code as our notebook.</p>
   </div>
   <dl class="facts">{facts}</dl>
@@ -222,9 +227,9 @@ st.subheader("Change the assumptions")
 with st.container(border=True, key="controls"):
     c_weights, c_rule, c_bench, c_years = st.columns([1.3, 1.1, 1.1, 1.2], gap="medium")
     with c_weights:
-        eq = st.slider("Equity (SPY)", 0, 100, 45, 5, format="%d%%")
+        eq = st.slider("Equity (SPY)", 0, 100, EQ, 5, format="%d%%")
         if eq < 100:
-            gold = st.slider("Gold (GLD)", 0, 100 - eq, min(5, 100 - eq), 1, format="%d%%")
+            gold = st.slider("Gold (GLD)", 0, 100 - eq, min(GD, 100 - eq), 1, format="%d%%")
         else:
             gold = 0
         bonds = 100 - eq - gold
@@ -239,10 +244,11 @@ with st.container(border=True, key="controls"):
         tc = st.slider("Transaction cost, one-way", 0, 100, int(pc.DEFAULT_TC_BPS), 5,
                        format="%d bps")
     with c_bench:
-        bench_eq = st.selectbox("Benchmark", [60, 50, 70],
+        bench_eq = st.selectbox("Benchmark", BENCH_CHOICES,
                                 format_func=lambda e: f"{e}/{100 - e} SPY/AGG",
-                                help="Equity/bond mix rebalanced quarterly without costs. "
-                                     "The prospectus uses 60/40.")
+                                help="Equity/bond mix rebalanced quarterly without costs. The "
+                                     f"prospectus uses {BENCH_EQ}/{100 - BENCH_EQ}, Banco Invest's "
+                                     "equity/bond split.")
     with c_years:
         years = sorted(set(data.index.year))
         y0, y1 = st.select_slider("Sample period", options=years, value=(years[0], years[-1]))
@@ -256,9 +262,9 @@ returns, summary, user_weights, bench, bench_label = compare(
 s, b = summary["Your portfolio"], summary[bench]
 period = f"{sample.index[0]:%b %Y} to {sample.index[-1]:%b %Y}"
 
-matches = default_strategy and bench_eq == 60 and len(sample) == len(data)
+matches = default_strategy and bench_eq == BENCH_EQ and len(sample) == len(data)
 if matches:
-    status = ("Prospectus settings, compared with the 60/40 benchmark: "
+    status = (f"Prospectus settings, compared with the {bench_label} benchmark: "
               "these figures match Table 2 of the prospectus.")
 else:
     status = (f"Your settings: {eq}% equity, {bonds}% bonds, {gold}% gold, "
@@ -300,7 +306,7 @@ if not st.session_state.get("live"):
               on_click=lambda: st.session_state.update(live=True))
 
 with st.expander("Definitions and assumptions"):
-    st.markdown("""
+    st.markdown(f"""
 - **Data:** daily adjusted closes converted to month-end; returns are total returns net of ETF fees. Full sample Jan 2005 to Dec 2025.
 - **Risk-free rate:** 3M US T-bill yield (`^IRX`) at the previous month-end, divided by 12.
 - **Annualisation:** mean × 12, volatility × √12. **Beta is not annualised.**
@@ -309,6 +315,6 @@ with st.expander("Definitions and assumptions"):
 - **Information ratio:** annualised mean return difference vs the benchmark / annualised tracking error.
 - **VaR and expected shortfall (historical, 95%, one month):** the monthly loss exceeded in only the worst 5% of months, and the average loss in those months. Read from the actual returns; no normal distribution assumed.
 - **Rebalancing:** checked at month-end with data known at that time; cost = turnover × bps. The initial purchase is not charged.
-- **Benchmarks:** equity/bond mix of SPY and AGG rebalanced quarterly without costs (60/40 in the prospectus); S&P 500 ETF buy and hold.
+- **Benchmarks:** equity/bond mix of SPY and AGG rebalanced quarterly without costs ({BENCH_EQ}/{100 - BENCH_EQ} in the prospectus, Banco Invest's split, with AGG in place of 3-7 year Treasuries because IEI only starts in 2007); S&P 500 ETF buy and hold.
 - Past performance is not a reliable indicator of future results. All figures in USD.
 """)
