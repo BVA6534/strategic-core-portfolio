@@ -1,4 +1,4 @@
-# Strategic Core 40/50/10
+# 40/50/10 Portfolio
 
 Interactive backtest for our 2270 Financial Modeling (Nova SBE) group assignment.
 
