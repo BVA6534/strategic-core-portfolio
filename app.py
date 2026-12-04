@@ -1,5 +1,5 @@
 """
-Streamlit app: Strategic Core 40/50/10
+Streamlit app: 40/50/10 Portfolio
 2270 Financial Modeling, Nova SBE, group assignment (optional application).
 
 All calculations come from portfolio_core.py, the same engine the notebook
@@ -22,7 +22,7 @@ importlib.reload(pc)
 
 # Prospectus defaults, read from the engine so the app always matches the notebook
 EQ, BD, GD = (round(100 * pc.STRATEGY_WEIGHTS[k]) for k in ("SPY", "AGG", "GLD"))
-NAME = f"Strategic Core {EQ}/{BD}/{GD}"
+NAME = f"{EQ}/{BD}/{GD} Portfolio"
 BENCH_EQ = round(100 * pc.BENCHMARK_WEIGHTS["SPY"])          # equity share of the benchmark
 BENCH_CHOICES = [BENCH_EQ] + [e for e in (50, 60) if e != BENCH_EQ]
 

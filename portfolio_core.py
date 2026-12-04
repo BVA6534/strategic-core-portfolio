@@ -1,5 +1,5 @@
 """
-portfolio_core.py: calculation engine for the "Strategic Core 40/50/10" portfolio
+portfolio_core.py: calculation engine for the "40/50/10 Portfolio"
 (2270 Financial Modeling, Nova SBE, group assignment).
 
 The notebook writes this exact file and the Streamlit app imports it, so the
